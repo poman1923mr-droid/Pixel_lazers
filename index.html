@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Пиксельная сборка — лазер</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #06070c; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; }
+  #canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+  .btn {
+    background: rgba(20,22,34,.92); color: #e8ecff; border: 1px solid rgba(255,255,255,.16);
+    border-radius: 10px; padding: 9px 15px; font-size: 14px; cursor: pointer;
+    backdrop-filter: blur(8px); transition: background .15s, border-color .15s;
+  }
+  .btn:hover { background: rgba(60,64,100,.92); border-color: rgba(255,255,255,.35); }
+  .btn.accent { background: rgba(90,60,220,.85); border-color: rgba(180,150,255,.5); }
+  .btn.accent:hover { background: rgba(110,80,250,.9); }
+  #toolbar {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 30;
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    background: rgba(12,14,22,.75); border: 1px solid rgba(255,255,255,.12);
+    border-radius: 14px; backdrop-filter: blur(10px); flex-wrap: wrap; justify-content: center;
+    max-width: calc(100vw - 24px);
+  }
+  #progress { color: #cfd6ff; font-size: 13px; min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
+  #panel {
+    position: fixed; top: 14px; left: 14px; z-index: 40; width: 312px; max-height: calc(100vh - 100px);
+    overflow-y: auto; padding: 16px; background: rgba(12,14,22,.92); border: 1px solid rgba(255,255,255,.14);
+    border-radius: 14px; color: #e8ecff; backdrop-filter: blur(12px);
+    transform: translateX(-115%); transition: transform .25s ease;
+  }
+  #panel.open { transform: translateX(0); }
+  #panel h3 { font-size: 15px; margin-bottom: 12px; color: #b9c2ff; }
+  .row { margin-bottom: 12px; }
+  .row label { display: block; font-size: 12.5px; color: #aab2d8; margin-bottom: 4px; }
+  .row .val { color: #e8ecff; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; }
+  .row select, .row input[type=color], .row input[type=file] {
+    width: 100%; background: rgba(255,255,255,.08); color: #e8ecff; border: 1px solid rgba(255,255,255,.18);
+    border-radius: 8px; padding: 6px 8px; font-size: 13px;
+  }
+  .row input[type=file] { padding: 4px; color-scheme: dark; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .hint { font-size: 11.5px; color: #8b93bd; margin-top: 3px; }
+  #btnPanel { position: fixed; top: 14px; left: 14px; z-index: 30; }
+  #dropZone {
+    position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center;
+    background: rgba(6,7,12,.8); border: 3px dashed #6b5cff; color: #cfd6ff; font-size: 22px;
+  }
+  #startOverlay {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; background: rgba(6,7,12,.72); color: #cfd6ff;
+    text-align: center; padding: 20px;
+  }
+  .x {
+    background: transparent; border: none; color: #aab2d8; font-size: 18px; line-height: 1;
+    cursor: pointer; padding: 2px 6px; border-radius: 6px; transition: color .15s, background .15s;
+  }
+  .x:hover { color: #ff5f6d; background: rgba(255,95,109,.12); }
+  #panel .x { position: absolute; top: 10px; right: 10px; }
+  #panel { padding-top: 38px; }
+  #btnToolbar {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 30; display: none;
+  }
+  #startOverlay { position: fixed; }
+  #startOverlay .x { position: absolute; top: 14px; right: 14px; font-size: 26px; color: #98a0c8; }
+  #startOverlay .big { font-size: 22px; font-weight: 600; }
+  #startOverlay .small { font-size: 14px; color: #98a0c8; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<button id="btnPanel" class="btn">&#9881; Настройки</button>
+<div id="toolbar">
+  <button id="btnCloseToolbar" class="x" title="Скрыть панель">&#10005;</button>
+  <button id="btnPause" class="btn accent">&#10074;&#10074; Пауза</button>
+  <button id="btnRestart" class="btn">&#8635; Заново</button>
+  <button id="btnFinish" class="btn">&#9199; Собрать сразу</button>
+  <button id="btnScatter" class="btn">&#10006; Рассыпать</button>
+  <span id="progress">0%</span>
+</div>
+
+<button id="btnToolbar" class="btn">&#9650; Панель</button>
+
+<div id="panel">
+  <button id="btnClosePanel" class="x" title="Закрыть настройки">&#10005;</button>
+  <h3>Настройки сборки</h3>
+  <div class="row">
+    <label>Фото</label>
+    <input type="file" id="fileInput" accept="image/*">
+    <div class="hint">Также можно перетащить файл в окно или вставить через Ctrl+V</div>
+  </div>
+  <div class="row">
+    <label>Сколько пикселей по ширине: <span class="val" id="vGrid">240</span></label>
+    <input type="range" id="gridSlider" min="8" max="1200" value="240" step="1">
+    <div class="hint" id="gridInfo"></div>
+  </div>
+  <div class="row">
+    <label>Размер пикселя: <span class="val" id="vPx">авто</span></label>
+    <input type="range" id="pxSlider" min="0" max="64" value="0" step="1">
+    <div class="hint">«Авто» — пиксель заполняет ячейку целиком (идеальная чёткость)</div>
+  </div>
+  <div class="row">
+    <label>Зазор между пикселями: <span class="val" id="vGap">0</span> px</label>
+    <input type="range" id="gapSlider" min="0" max="10" value="0" step="1">
+  </div>
+  <div class="row">
+    <label>Скорость лазера: <span class="val" id="vSpeed">4000</span> пикс/сек</label>
+    <input type="range" id="speedSlider" min="200" max="30000" value="4000" step="100">
+  </div>
+  <div class="row">
+    <label>Плавность появления: <span class="val" id="vGrow">120</span> мс</label>
+    <input type="range" id="growSlider" min="0" max="800" value="120" step="10">
+  </div>
+  <div class="row">
+    <label>Порядок сборки</label>
+    <select id="modeSelect">
+      <option value="laser" selected>&#9889; Лазер — по строчкам</option>
+      <option value="random">Случайно</option>
+      <option value="topdown">Сверху вниз</option>
+      <option value="center">Из центра</option>
+      <option value="spiral">Спираль</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>Цвет фона</label>
+    <input type="color" id="bgColor" value="#06070c">
+  </div>
+  <div class="grid2">
+    <button id="btnStopLaser" class="btn">Скрыть лазер</button>
+    <button id="btnShowLaser" class="btn">Показать лазер</button>
+  </div>
+</div>
+
+<div id="dropZone">Отпустите файл — и пиксели соберутся &#128248;</div>
+
+<div id="startOverlay">
+  <button id="btnCloseOverlay" class="x" title="Скрыть">&#10005;</button>
+  <div class="big">Вставьте фото — оно соберётся из пикселей</div>
+  <div class="small">Кнопка «Выбрать файл» в настройках &#9881;, перетаскивание в окно или Ctrl+V</div>
+  <button id="btnDemo" class="btn accent">Показать пример</button>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const DPR = Math.max(1, window.devicePixelRatio || 1);
+
+const ui = id => document.getElementById(id);
+const panel = ui('panel'), dropZone = ui('dropZone'), overlay = ui('startOverlay');
+const progressEl = ui('progress');
+
+let img = null;               // исходное изображение
+let imgData = null;           // цвета всех пикселей исходника (считываются один раз)
+let cols = 240, rows = 160;   // сетка
+let grid = [];                // порядок сборки
+let total = 0, placed = 0;
+let running = false, finished = false;
+let speed = 4000, growMs = 120, gap = 0, pxSize = 0; // pxSize 0 = авто
+let laserMode = true, laserX = 0, laserY = 0;
+let cellW = 0, cellH = 0, drawW = 0, drawH = 0, offX = 0, offY = 0;
+let bgColor = '#06070c';
+let pixels = []; // пиксели с временем старта появления
+let scatterMode = false;
+const scatterSpeed = 12000;
+
+/* ---------- Оффскрин: готовим цвета один раз ---------- */
+const off = document.createElement('canvas');
+const offCtx = off.getContext('2d', { willReadFrequently: true });
+function prepareColors() {
+  off.width = img.width; off.height = img.height;
+  offCtx.drawImage(img, 0, 0);
+  imgData = offCtx.getImageData(0, 0, img.width, img.height).data;
+}
+function colorAt(c, r) {
+  const sx = Math.min(img.width - 1, Math.floor((c + 0.5) / cols * img.width));
+  const sy = Math.min(img.height - 1, Math.floor((r + 0.5) / rows * img.height));
+  const i = (sy * img.width + sx) * 4;
+  return 'rgb(' + imgData[i] + ',' + imgData[i+1] + ',' + imgData[i+2] + ')';
+}
+
+/* ---------- Центрирование картинки ---------- */
+function layout() {
+  canvas.width = Math.floor(window.innerWidth * DPR);
+  canvas.height = Math.floor(window.innerHeight * DPR);
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+  if (img) {
+    const W = window.innerWidth, H = window.innerHeight;
+    const scale = Math.min(W / img.width, H / img.height);
+    drawW = img.width * scale;
+    drawH = img.height * scale;
+    offX = Math.round((W - drawW) / 2);   // ровно по центру экрана
+    offY = Math.round((H - drawH) / 2);
+    cellW = drawW / cols;
+    cellH = drawH / rows;
+    buildGrid();
+    pixels = [];
+    placed = 0; finished = false; laserX = 0; laserY = 0;
+    laserMode = ui('modeSelect').value === 'laser';
+    running = true;
+    updateButtons();
+  }
+}
+window.addEventListener('resize', layout);
+
+/* ---------- Порядок сборки ---------- */
+function buildGrid() {
+  const mode = ui('modeSelect').value;
+  const n = cols * rows;
+  const arr = [];
+  for (let i = 0; i < n; i++) arr.push(i);
+  if (mode === 'laser') {
+    const ordered = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) ordered.push(r * cols + c);
+    grid = ordered;
+  } else if (mode === 'random') {
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    grid = arr;
+  } else if (mode === 'topdown') {
+    grid = arr;
+  } else if (mode === 'center') {
+    const cy = (rows - 1) / 2, cx = (cols - 1) / 2;
+    arr.sort((a, b) => {
+      const ar = Math.floor(a / cols), ac = a % cols, br = Math.floor(b / cols), bc = b % cols;
+      return (Math.hypot(ar - cy, ac - cx)) - (Math.hypot(br - cy, bc - cx));
+    });
+    grid = arr;
+  } else if (mode === 'spiral') {
+    const seen = new Array(n).fill(false);
+    const order = [];
+    let top = 0, bottom = rows - 1, left = 0, right = cols - 1;
+    while (top <= bottom && left <= right) {
+      for (let c = left; c <= right; c++) { const i = top * cols + c; if (!seen[i]) { seen[i] = true; order.push(i); } }
+      top++;
+      for (let r = top; r <= bottom; r++) { const i = r * cols + right; if (!seen[i]) { seen[i] = true; order.push(i); } }
+      right--;
+      if (top <= bottom) for (let c = right; c >= left; c--) { const i = bottom * cols + c; if (!seen[i]) { seen[i] = true; order.push(i); } }
+      bottom--;
+      if (left <= right) for (let r = bottom; r >= top; r--) { const i = r * cols + left; if (!seen[i]) { seen[i] = true; order.push(i); } }
+      left++;
+    }
+    grid = order;
+  }
+  total = grid.length;
+}
+
+/* ---------- Загрузка фото ---------- */
+function loadImageFromDataURL(src) {
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    prepareColors();
+    overlay.style.display = 'none';
+    layout();
+  };
+  im.src = src;
+}
+function loadUserImage(file) {
+  if (!file || !file.type || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = e => loadImageFromDataURL(e.target.result);
+  reader.readAsDataURL(file);
+}
+
+ui('fileInput').addEventListener('change', e => { if (e.target.files[0]) loadUserImage(e.target.files[0]); });
+window.addEventListener('dragover', e => { e.preventDefault(); dropZone.style.display = 'flex'; });
+window.addEventListener('dragleave', e => { if (e.relatedTarget === null) dropZone.style.display = 'none'; });
+window.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.style.display = 'none';
+  if (e.dataTransfer.files.length) loadUserImage(e.dataTransfer.files[0]);
+});
+window.addEventListener('paste', e => {
+  const items = e.clipboardData && e.clipboardData.items;
+  if (items) for (const it of items) if (it.type.startsWith('image/')) { loadUserImage(it.getAsFile()); break; }
+});
+
+/* ---------- Демо-картинка (ночной пейзаж) ---------- */
+function makeDemo() {
+  const c = document.createElement('canvas');
+  c.width = 1280; c.height = 800;
+  const g = c.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 800);
+  sky.addColorStop(0, '#0a0e2a'); sky.addColorStop(0.55, '#1c1b4b'); sky.addColorStop(0.8, '#4a2d68'); sky.addColorStop(1, '#7a3f6f');
+  g.fillStyle = sky; g.fillRect(0, 0, 1280, 800);
+  for (let i = 0; i < 400; i++) {
+    const x = Math.random() * 1280, y = Math.random() * 500;
+    g.fillStyle = 'rgba(255,255,255,' + (0.25 + Math.random() * 0.7).toFixed(2) + ')';
+    g.fillRect(x, y, Math.random() < 0.85 ? 1.5 : 2.5, Math.random() < 0.85 ? 1.5 : 2.5);
+  }
+  g.fillStyle = '#f2ecc9'; g.beginPath(); g.arc(980, 170, 46, 0, 7); g.fill();
+  g.fillStyle = 'rgba(242,236,201,.12)'; g.beginPath(); g.arc(980, 170, 70, 0, 7); g.fill();
+  for (let k = 0; k < 3; k++) {
+    const bx = 220 + k * 380, bw = 150 + k * 60;
+    g.fillStyle = ['#0c0a18', '#120f22', '#171328'][k];
+    g.fillRect(bx, 800 - 200 - k * 40, bw, 300 + k * 40);
+    for (let wx = bx + 14; wx < bx + bw - 10; wx += 26)
+      for (let wy = 800 - 180 - k * 40; wy < 780; wy += 34)
+        if (Math.random() < 0.55) { g.fillStyle = 'rgba(255,200,120,' + (0.3 + Math.random() * 0.6).toFixed(2) + ')'; g.fillRect(wx, wy, 10, 16); }
+  }
+  g.fillStyle = '#08060f';
+  g.beginPath(); g.moveTo(0, 800); g.lineTo(0, 660);
+  for (let x = 0; x <= 1280; x += 60) g.lineTo(x, 620 + Math.sin(x / 140) * 30 + Math.random() * 18);
+  g.lineTo(1280, 800); g.closePath(); g.fill();
+  loadImageFromDataURL(c.toDataURL());
+}
+ui('btnDemo').addEventListener('click', makeDemo);
+
+/* ---------- Отрисовка ---------- */
+function draw(now) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+  if (!img) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(offX, offY, drawW, drawH); // картинка всегда строго в центре, ничего за пределами
+  ctx.clip();
+
+  if (finished && !scatterMode) {
+    ctx.drawImage(img, offX, offY, drawW, drawH);
+  } else {
+    const gapPx = gap * DPR;
+    for (const p of pixels) {
+      const t = Math.min(1, (now - p.t0) / Math.max(1, growMs));
+      if (t <= 0) continue;
+      const e = t * t * (3 - 2 * t);
+      let w = cellW, h = cellH;
+      if (pxSize > 0) {
+        w = pxSize; h = pxSize;
+      } else {
+        w -= gapPx; h -= gapPx;
+      }
+      ctx.globalAlpha = e;
+      ctx.fillStyle = p.color;
+      const x = offX + p.c * cellW + (cellW - w) / 2;
+      const y = offY + p.r * cellH + (cellH - h) / 2;
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.globalAlpha = 1;
+    if (laserMode && running && !scatterMode && !finished) drawLaser();
+  }
+  ctx.restore();
+}
+
+function drawLaser() {
+  const px = offX + laserX * cellW + cellW / 2;
+  const py = offY + laserY * cellH + cellH / 2;
+  const rad = Math.max(30, cellH * 6);
+  const grad = ctx.createRadialGradient(px, py, 0, px, py, rad);
+  grad.addColorStop(0, 'rgba(255,255,255,.95)');
+  grad.addColorStop(0.15, 'rgba(160,190,255,.55)');
+  grad.addColorStop(1, 'rgba(120,140,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+  ctx.strokeStyle = 'rgba(220,230,255,.9)';
+  ctx.lineWidth = Math.max(1.2, cellH * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(offX, py);
+  ctx.lineTo(px, py);
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(px, py, Math.max(2.5, cellH * 0.35), 0, 7); ctx.fill();
+}
+
+/* ---------- Сборка ---------- */
+let acc = 0, last = 0;
+function step(now) {
+  requestAnimationFrame(step);
+  const dt = Math.min(0.1, (now - last) / 1000 || 0);
+  last = now;
+
+  if (img && running && !finished) {
+    if (scatterMode) {
+      let budget = Math.max(1, Math.round(scatterSpeed * dt));
+      if (budget > pixels.length) budget = pixels.length;
+      if (budget > 0) { pixels.length -= budget; placed = pixels.length; }
+      if (pixels.length === 0) { scatterMode = false; laserX = 0; laserY = 0; }
+    } else {
+      acc += speed * dt;
+      let take = Math.floor(acc);
+      if (take > 0) {
+        acc -= take;
+        if (take > total - placed) take = total - placed;
+        const batch = [];
+        for (let k = 0; k < take; k++) {
+          const idx = grid[placed + k];
+          const r = Math.floor(idx / cols), c = idx % cols;
+          batch.push({ r, c, color: colorAt(c, r), t0: now });
+        }
+        // головка лазера — на последней добавленной позиции
+        if (batch.length && ui('modeSelect').value === 'laser') {
+          const b = batch[batch.length - 1];
+          laserY = b.r; laserX = b.c;
+        }
+        placed += take;
+        pixels.push(...batch);
+      }
+      if (placed >= total) {
+        finished = true; running = false;
+        laserMode = false;
+        progressEl.textContent = '100%';
+        updateButtons();
+      }
+    }
+    if (!finished) progressEl.textContent = Math.round(placed / Math.max(1, total) * 100) + '%';
+  }
+  draw(now);
+}
+
+/* ---------- Кнопки ---------- */
+function updateButtons() {
+  ui('btnPause').innerHTML = running ? '&#10074;&#10074; Пауза' : '&#9654; Продолжить';
+}
+ui('btnPause').addEventListener('click', () => { running = !running; updateButtons(); });
+ui('btnRestart').addEventListener('click', () => {
+  if (!img) return;
+  pixels = []; placed = 0; acc = 0; finished = false; scatterMode = false;
+  laserMode = ui('modeSelect').value === 'laser';
+  laserX = 0; laserY = 0;
+  buildGrid(); running = true; updateButtons();
+});
+ui('btnFinish').addEventListener('click', () => {
+  if (!img) return;
+  const now = performance.now();
+  const t0 = now - growMs;
+  for (let i = placed; i < total; i++) {
+    const idx = grid[i];
+    const r = Math.floor(idx / cols), c = idx % cols;
+    pixels.push({ r, c, color: colorAt(c, r), t0 });
+  }
+  placed = total; finished = true; running = false; laserMode = false;
+  progressEl.textContent = '100%';
+  updateButtons();
+});
+ui('btnScatter').addEventListener('click', () => {
+  if (!img || pixels.length === 0) return;
+  scatterMode = true; running = true; finished = false; laserMode = false;
+  updateButtons();
+});
+ui('btnStopLaser').addEventListener('click', () => { laserMode = false; });
+ui('btnShowLaser').addEventListener('click', () => { laserMode = ui('modeSelect').value === 'laser'; });
+
+ui('btnPanel').addEventListener('click', () => panel.classList.toggle('open'));
+ui('btnClosePanel').addEventListener('click', () => panel.classList.remove('open'));
+ui('btnCloseToolbar').addEventListener('click', () => {
+  ui('toolbar').style.display = 'none';
+  ui('btnToolbar').style.display = 'inline-block';
+});
+ui('btnToolbar').addEventListener('click', () => {
+  ui('toolbar').style.display = 'flex';
+  ui('btnToolbar').style.display = 'none';
+});
+ui('btnCloseOverlay').addEventListener('click', () => overlay.style.display = 'none');
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen();
+  }
+  if (e.key === 'h' || e.key === 'H' || e.key === 'р' || e.key === 'Р') panel.classList.toggle('open');
+  if (e.key === ' ') { e.preventDefault(); running = !running; updateButtons(); }
+});
+
+/* ---------- Ползунки ---------- */
+ui('gridSlider').addEventListener('input', e => {
+  cols = +e.target.value;
+  ui('vGrid').textContent = cols;
+  if (img) {
+    rows = Math.max(1, Math.round(cols * img.height / img.width));
+    ui('gridInfo').textContent = 'Итого: ' + cols + ' × ' + rows.toLocaleString('ru-RU') + ' = ' + (cols * rows).toLocaleString('ru-RU') + ' пикселей';
+    buildGrid(); pixels = []; placed = 0; acc = 0; finished = false; scatterMode = false;
+    laserMode = ui('modeSelect').value === 'laser';
+    laserX = 0; laserY = 0;
+    running = true; updateButtons();
+  }
+});
+ui('pxSlider').addEventListener('input', e => {
+  pxSize = +e.target.value;
+  ui('vPx').textContent = pxSize === 0 ? 'авто' : pxSize;
+});
+ui('gapSlider').addEventListener('input', e => { gap = +e.target.value; ui('vGap').textContent = gap; });
+ui('speedSlider').addEventListener('input', e => { speed = +e.target.value; ui('vSpeed').textContent = speed; });
+ui('growSlider').addEventListener('input', e => { growMs = +e.target.value; ui('vGrow').textContent = growMs; });
+ui('bgColor').addEventListener('input', e => { bgColor = e.target.value; });
+ui('modeSelect').addEventListener('change', () => ui('btnRestart').click());
+
+/* ---------- Старт ---------- */
+layout();
+requestAnimationFrame(t => { last = t; step(t); });
+</script>
+</body>
+</html>
